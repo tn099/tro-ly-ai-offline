@@ -10,4 +10,4 @@
 ## Lưu ý khi cài đặt
 Vì đây là tệp `.apk` tự đóng gói ngoài cửa hàng ứng dụng, Android có thể hiện thông báo xác nhận nguồn cài đặt. Bạn chỉ cần chọn cho phép cài đặt từ trình duyệt/trình quản lý tệp để hoàn tất.
 
-ngoài ra app này cuối cùng lại chữ ký 
+Ngoài ra, gói cài đặt đã được ký số sẵn nên quá trình cài đặt trên Android khá thuận tiện 
