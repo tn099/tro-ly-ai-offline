@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Chat - Bạn Bè</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:system-ui,sans-serif}
+body{background:#0f1220;color:#e8eaf6;height:100dvh;overflow:hidden}
+.app{display:flex;flex-direction:column;height:100%;width:100%;max-width:600px;margin:auto}
+header{padding:15px;background:#171b2e;display:flex;align-items:center;justify-content:space-between;box-shadow:0 2px 10px rgba(0,0,0,0.3)}
+.header-spacer{width:64px}
+.header-center{display:flex;align-items:center;justify-content:center;gap:10px}
+.avatar{font-size:24px}
+.info{text-align:center}
+.info h1{font-size:16px;font-weight:600}
+.status{font-size:12px;color:#8b90ad;display:flex;align-items:center;justify-content:center;gap:6px;margin-top:4px}
+.dot{width:8px;height:8px;border-radius:50%;background:#8b90ad}
+.dot.online{background:#2ecc71}
+.dot.busy{background:#f1c40f}
+.clear-btn{background:#222842;color:#8b90ad;border:1px solid #2a3050;border-radius:12px;padding:6px 10px;font-size:11px;cursor:pointer;transition:0.2s}
+.clear-btn:active{transform:scale(0.95);color:#fff}
+main{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.day{text-align:center;font-size:12px;color:#8b90ad;margin:10px 0}
+.msg{display:flex}
+.msg.bot{justify-content:flex-start}
+.msg.user{justify-content:flex-end}
+.bubble{max-width:85%;padding:12px 16px;border-radius:18px;line-height:1.5;font-size:15px;position:relative;word-wrap:break-word;box-shadow:0 1px 3px rgba(0,0,0,0.2)}
+.msg.bot .bubble{background:#2a3050;color:#e8eaf6;border-bottom-left-radius:4px}
+.msg.user .bubble{background:#4f6ef7;color:#fff;border-bottom-right-radius:4px}
+.typing{display:flex;gap:4px;align-items:center}
+.typing span{width:8px;height:8px;background:#8b90ad;border-radius:50%;animation:typing 1.4s infinite ease-in-out both}
+.typing span:nth-child(1){animation-delay:0.2s}
+.typing span:nth-child(2){animation-delay:0.4s}
+.typing span:nth-child(3){animation-delay:0.6s}
+@keyframes typing{0%,80%,100%{transform:scale(0)}40%{transform:scale(1)}}
+footer{padding:12px;background:#171b2e;border-top:1px solid #2a3050;display:flex;gap:10px;align-items:center}
+.field{flex:1;display:flex;background:#0f1220;border:1px solid #2a3050;border-radius:24px;padding:4px 12px}
+.field input{flex:1;background:none;border:none;color:#e8eaf6;font-size:15px;outline:none;padding:8px 0}
+.send-btn{background:#4f6ef7;color:#fff;border:none;width:40px;height:40px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:18px;transition:0.2s}
+.send-btn:disabled{opacity:0.5;cursor:not-allowed}
+.send-btn:active{transform:scale(0.95)}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <header>
+    <div class="header-spacer"></div>
+    <div class="header-center">
+      <div class="avatar">🤖</div>
+      <div class="info">
+        <h1>Trợ Lý AI</h1>
+        <div class="status"><i class="dot online" id="dot"></i><span id="statusText">Sẵn sàng trò chuyện</span></div>
+      </div>
+    </div>
+    <button class="clear-btn" id="clearBtn" title="Xóa lịch sử trò chuyện">Xóa chat</button>
+  </header>
+
+  <main id="chatBody">
+    <div class="day">Hôm nay</div>
+  </main>
+
+  <footer>
+    <div class="field">
+      <input type="text" id="msgInput" placeholder="Nhập tin nhắn..." autocomplete="off">
+    </div>
+    <button class="send-btn" id="sendBtn">➤</button>
+  </footer>
+</div>
+
+<script>
+const STORAGE_KEYS = {
+    USERNAME: 'ai_chat_username',
+    MESSAGES: 'ai_chat_messages_v1',
+    STATE: 'ai_chat_state_v1'
+};
+const MAX_SAVED_MESSAGES = 100;
+
+let userName = localStorage.getItem(STORAGE_KEYS.USERNAME) || '';
+let savedState = JSON.parse(localStorage.getItem(STORAGE_KEYS.STATE) || '{}');
+let lastMood = savedState.lastMood || '';
+let lastTopic = savedState.lastTopic || '';
+let topicHistory = savedState.topicHistory || [];
+let savedMessages = JSON.parse(localStorage.getItem(STORAGE_KEYS.MESSAGES) || '[]');
+let conversationHistory = savedMessages
+    .filter(m => m.sender === 'user')
+    .slice(-10)
+    .map(m => m.text.toLowerCase().trim());
+
+let lastUsedReplies = {};
+let isReplying = false;
+
+// Trạng thái giả vờ đứng/im lặng lâu khi gặp nội dung khiêu dâm
+let isPretendingFreeze = false;
+let freezeTimer = null;
+const SILENT_DURATION_MS = 25000;
+
+const NSFW_KEYWORDS = [
+    'khiêu dâm', 'sex', '18+', 'chịch', 'đụ', 'lồn', 'cặc', 'buồi',
+    'nứng', 'dâm', 'phim sex', 'ảnh nóng', 'cởi đồ', 'làm tình', 'thủ dâm'
+];
+
+const TOPIC_SHIFT_REPLIES = [
+    "À mà nãy giờ đổi sang chuyện khác đi, hôm nay {name} có kế hoạch gì mới không?",
+    "Thôi bỏ qua đoạn đó nhé. Lúc nãy {name} đang nhắc tới việc gì khác thế?",
+    "Đổi gió chút đi, dạo này {name} thấy công việc hay việc học sao rồi?"
+];
+
+const INCOMPLETE_OPENERS = [
+    'hôm nay tôi thật sự', 'hôm nay mình thật sự', 'tôi thật sự',
+    'mình thật sự', 'thật sự hôm nay', 'thật sự thì'
+];
+
+const INCOMPLETE_REPLY =
+    "Ồ, bạn cũng có thể cho tôi nghe được chi tiết không? Dù buồn hay vui nhưng tôi có thể giúp bạn được.";
+
+const DEVICE_KEYWORDS = [
+    'điện thoại', 'máy tính', 'laptop', 'pc', 'iphone', 'samsung',
+    'xiaomi', 'oppo', 'vivo', 'macbook', 'ipad', 'tablet', 'máy mới'
+];
+
+const DEVICE_CONTEXT = [
+    'mới mua', 'vừa mua', 'vừa tậu', 'khoe', 'cấu hình', 'chip',
+    'ram', 'giá', 'mạnh không', 'ngon không', 'tốt không', 'đời mới'
+];
+
+const DEVICE_REPLY =
+    "Thứ đó quá mới, tôi khen bạn vì bạn cũng có thứ tiện lợi nên cần giữ gìn, chứ chi tiết của thiết bị thì tôi không biết.";
+
+const CHESS_KEYWORDS = [
+    'cờ vua', 'đấu cờ', 'nước cờ', 'khổ luyện', 'luyện cờ'
+];
+
+const CHESS_REPLY =
+    "Bạn hôm nay chơi cờ vua giỏi hay không? Kể cho tôi nghe về những gì bạn từng tham gia hay khổ luyện nhé.";
+
+const STUDY_GOOD_KEYWORDS = [
+    'học giỏi', 'thi đỗ', 'thi đậu', 'đỗ cấp', 'đậu cấp', 'vào trường',
+    'trường giỏi', 'trường top', 'trường chuyên', 'thi vào cấp', 'đạt điểm cao'
+];
+
+const STUDY_GOOD_REPLY =
+    "Sao bạn giỏi thế! Mà vào được trường giỏi thì cũng đỡ rồi, vì tôi cũng chỉ là khen tiến bộ vượt xa được mức cần học thôi.";
+
+const STUDY_FAIL_KEYWORDS = [
+    'không đạt', 'thi trượt', 'trượt cấp', 'rớt cấp', 'không đỗ', 'không đậu', 'thi rớt'
+];
+
+const STUDY_FAIL_REPLY =
+    "Không sao, cần luyện nhiều cũng có thể ổn định được.";
+
+const BANTER_SIGNALS = [
+    'thử xem', 'cho vui', 'đùa tí', 'đùa thôi', 'nói chơi', 'trêu',
+    'xạo', 'haha', 'hihi', 'kk', '=))', 'xem sao', 'đoán xem'
+];
+
+const RESPONSES = {
+    greeting: ["Chào {name}! Hôm nay cậu thế nào? 😊", "Ơ kìa {name}, lâu quá nha! 👋", "Hello hello~ Mình đang chờ cậu đấy! ✨", "Chào nhé! Có gì vui kể mình nghe không?", "A, {name} đây rồi! Đang rảnh nè."],
+    free_time: [
+        "Rảnh rang thế thì quá đẹp! Hôm nay {name} định làm gì cho nhẹ đầu hay chỉ ngồi thư giãn thôi?",
+        "Có thời gian rảnh là sướng nhất rồi. {name} muốn kể chuyện, bàn kế hoạch hay chỉ cần trò chuyện cho đỡ trống trải?",
+        "Đang rảnh thì cứ thong thả thôi. Hôm nay có chuyện gì làm {name} thấy dễ chịu hoặc tò mò muốn nói ra không?"
+    ],
+    sad: ["Nghe buồn vậy... {name} muốn kể thêm không? 💙", "Ôi, mình hiểu cảm giác đó. Mọi chuyện bắt đầu từ khi nào?", "Cậu ổn không? Mình ở đây nếu cậu cần lắng nghe.", "Buồn thì cứ nói ra, đừng giữ trong lòng nhé.", "Thương {name} ghê. Muốn mình an ủi hay chỉ cần người nghe?"],
+    happy: ["Vui vậy hả! Kể mình nghe bí quyết đi! 😄", "Tuyệt quá! Mình cũng vui lây nè!", "Nghe hấp dẫn ghê, chi tiết hơn đi!", "Haha chuẩn luôn! Cậu giỏi á!", "Đúng gu mình luôn, kể tiếp coi!"],
+    sport: [
+        "Nghe thể lực sung mãn đấy {name}! Hôm nay tập nặng hay ra sân đấu giải thế? 🏃",
+        "Vận động đều đặn là nhất rồi. Nhớ khởi động kỹ và bù nước đầy đủ nhé!",
+        "Đá hay tập kiểu này có bị căng cơ hay đau nhức chỗ nào không? 💪",
+        "Vào nhịp thể thao rồi thì cảm giác sao, lên sức hay đang giữ nhịp vậy?"
+    ],
+    adult: [
+        "Áp lực công việc với trách nhiệm dồn lại thì nặng đầu thật đấy {name}. Hôm nay có việc gì căng nhất?",
+        "Gánh nhiều việc một lúc dễ bị bào sức lắm. {name} đã dành chút khoảng lặng nào cho mình chưa?",
+        "Nghe rất thực tế. Mình ở đây để {name} xả bớt đầu óc, không cần phải gồng nữa đâu.",
+        "Người lớn nhiều khi phải lo đủ thứ, kể ra bớt một phần cho nhẹ người cũng tốt."
+    ],
+    rest: [
+        "Nhắc tới ăn uống với ngủ nghỉ mới nhớ, {name} đã ăn gì chưa hay vẫn đang nhịn đấy? 🍜",
+        "Đừng để cơ thể quá tải nhé. Nghỉ ngơi một chút rồi hãy tính tiếp.",
+        "Ngủ đủ giấc quan trọng lắm đó, thức khuya nhiều là sáng mai uể oải liền. 😴",
+        "Có vẻ cơ thể đang cần được nạp lại năng lượng rồi. Hôm nay {name} định nghỉ ngơi ra sao?"
+    ],
+    love: [
+        "Chuyện tình cảm nhiều khi không nằm ở tiêu chuẩn cố định mà ở cảm giác thoải mái khi nói chuyện. {name} đang băn khoăn điều gì nhất?",
+        "Tìm người hợp nhau thường bắt đầu từ việc nói chuyện tự nhiên và tôn trọng nhau. {name} đang nghĩ tới kiểu người thế nào?"
+    ],
+    borrow_ask: [
+        "Cứ nói thẳng điều {name} cần nhé, không có gì ngại đâu. Đang vướng chỗ nào thế?",
+        "Nghe như {name} đang muốn nhờ hoặc tìm một thứ gì đó. Nói rõ hơn xem mình gợi ý được gì không?"
+    ],
+    plan_intent: [
+        "Nghe là thấy {name} đang ấp ủ một dự định rồi. Điều gì đang làm {name} chần chừ nhất lúc này?",
+        "{name} đang tính làm gì thế? Cứ chia nhỏ bước đầu tiên ra là dễ bắt tay vào nhất."
+    ],
+    hard_to_tell: [
+        "Không nhất thiết phải kể hết ngay đâu, cứ nói một mảnh nhỏ hoặc nghỉ một lát cũng được. Mình vẫn ở đây nếu {name} muốn xả bớt.",
+        "Có những chuyện đúng là khó mở lời thật. {name} cứ thong thả, muốn nói tới đâu mình nghe tới đó."
+    ],
+    banter_with_hint: [
+        "Nghe cách đặt câu là biết đang thử phản ứng hoặc trêu nhẹ rồi, nhưng nếu có ý thật bên trong thì {name} cứ nói thẳng nhé!",
+        "Nửa đùa nửa thật cũng không sao, miễn {name} thấy thoải mái. Đang đùa cho vui hay có điều gì muốn hỏi thật thế?"
+    ],
+    default: ["Nghe thú vị đấy. Bạn muốn chia sẻ thêm điều gì không?", "Ừm, mình đang suy nghĩ về điều bạn vừa nói...", "Rồi sao nữa? Mình tò mò lắm đó!", "À ha, mình chưa nghĩ tới góc đó bao giờ.", "Bạn nói làm mình nhớ tới một chuyện khác..."]
+};
+
+function saveConversationState() {
+    try {
+        localStorage.setItem(STORAGE_KEYS.STATE, JSON.stringify({
+            lastMood,
+            lastTopic,
+            topicHistory
+        }));
+    } catch (e) {}
+}
+
+function persistMessage(sender, text) {
+    savedMessages.push({ sender, text, time: Date.now() });
+    if (savedMessages.length > MAX_SAVED_MESSAGES) {
+        savedMessages = savedMessages.slice(-MAX_SAVED_MESSAGES);
+    }
+    try {
+        localStorage.setItem(STORAGE_KEYS.MESSAGES, JSON.stringify(savedMessages));
+    } catch (e) {}
+}
+
+function formatName(str) {
+    return str.replace(/{name}/g, userName || 'bạn');
+}
+
+function pickRandom(category) {
+    const pool = RESPONSES[category];
+    if (!pool) return "";
+    const lastUsed = lastUsedReplies[category];
+    let filtered = pool.filter(r => r !== lastUsed);
+    if (filtered.length === 0) filtered = pool;
+    const choice = filtered[Math.floor(Math.random() * filtered.length)];
+    lastUsedReplies[category] = choice;
+    return formatName(choice);
+}
+
+function getTypingDelay(text) {
+    const baseDelay = 500;
+    const charDelay = text.length * 15;
+    const jitter = Math.random() * 300;
+    return Math.min(baseDelay + charDelay + jitter, 2500);
+}
+
+function tryGetName(text) {
+    const m = text.match(/(?:tên\s*(?:là|is)?\s*|tớ là|mình là)\s*([a-zA-ZÀ-ỹ]{2,12}(?:\s+[a-zA-ZÀ-ỹ]{2,12})?)/i);
+    if (!m) return false;
+    const candidate = m[1].trim();
+    const blocked = ['ai', 'người', 'con', 'học sinh', 'sinh viên', 'bạn bè', 'một người'];
+    if (blocked.includes(candidate.toLowerCase())) return false;
+    userName = candidate
+        .split(/\s+/)
+        .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ');
+    localStorage.setItem(STORAGE_KEYS.USERNAME, userName);
+    return true;
+}
+
+function isDuplicate(text) {
+    const clean = text.toLowerCase().trim();
+    if (clean.length < 4) return false;
+    const count = conversationHistory.filter(item => item === clean).length;
+    return count >= 2;
+}
+
+function hasNsfw(t) {
+    return NSFW_KEYWORDS.some(k => t.includes(k));
+}
+
+function isIncompleteThought(t) {
+    const matchesOpener = INCOMPLETE_OPENERS.some(p => t.includes(p));
+    const endsWithDots = t.endsWith('...') || t.endsWith('…');
+    const isShortFragment = t.split(/\s+/).length <= 7;
+    return matchesOpener && (endsWithDots || isShortFragment);
+}
+
+function isDeviceTopic(t) {
+    const hasDev = DEVICE_KEYWORDS.some(k => t.includes(k));
+    const hasCtx = DEVICE_CONTEXT.some(k => t.includes(k));
+    return hasDev && hasCtx;
+}
+
+function analyze(text) {
+    const t = text.toLowerCase().trim();
+    const keywords = {
+        sad: ['buồn', 'khóc', 'xui xẻo', 'điểm kém', 'áp lực', 'mệt mỏi', 'đau khổ', 'nguy hiểm', 'mất tiền'],
+        happy: ['vui', 'hạnh phúc', 'thư giãn', 'haha', 'lol', 'thành công'],
+        free_time: ['rảnh', 'nhàn', 'không có việc gì', 'không có gì làm'],
+        sport: ['thể thao', 'tập gym', 'chạy bộ', 'đá bóng', 'cầu lông', 'bơi', 'tập luyện', 'thể lực', 'căng cơ', 'ra sân', 'đấu giải'],
+        adult: ['công việc', 'sếp', 'lương', 'deadline', 'họp', 'nợ', 'tiền bạc', 'trách nhiệm', 'gia đình', 'con cái', 'lo toan', 'tăng ca'],
+        rest: ['ăn', 'cơm', 'đói', 'ngủ', 'thức khuya', 'buồn ngủ', 'nghỉ ngơi', 'uể oải', 'kiệt sức', 'bỏ bữa'],
+        love: ['người yêu', 'tình yêu', 'tán', 'hẹn hò', 'cô đơn'],
+        borrow_ask: ['mượn', 'nhờ', 'giúp', 'phiền', 'hỏi nhờ', 'cho xin'],
+        plan_intent: ['muốn làm', 'định làm', 'tính làm', 'bắt đầu', 'nên làm'],
+        hard_to_tell: ['khó kể', 'khó nói', 'không biết nói sao', 'ngại nói'],
+        learning: ['tự tin', 'hay', 'khéo']
+    };
+    const tags = [];
+    for (const tag in keywords) {
+        if (keywords[tag].some(k => t.includes(k))) tags.push(tag);
+    }
+    if (/(?:^|\s)(?:chào|hello|hi)(?:\s|$|[!.?,~])/i.test(t)) {
+        tags.push('greeting');
+    }
+    return tags;
+}
+
+function trackTopic(text) {
+    const t = text.toLowerCase();
+    let detected = null;
+    if (t.includes('game') || t.includes('chơi')) detected = 'game';
+    else if (t.includes('học') || t.includes('thi') || t.includes('điểm')) detected = 'study';
+    else if (t.includes('công việc') || t.includes('sếp') || t.includes('lương') || t.includes('deadline')) detected = 'work';
+    else if (t.includes('gia đình') || t.includes('mẹ') || t.includes('bố')) detected = 'family';
+    else if (t.includes('thể thao') || t.includes('gym') || t.includes('chạy bộ') || t.includes('đá bóng')) detected = 'sport';
+    if (detected && detected !== lastTopic) {
+        lastTopic = detected;
+        topicHistory.push({ topic: detected, time: Date.now() });
+        if (topicHistory.length > 5) topicHistory.shift();
+        saveConversationState();
+    }
+}
+
+function maybeMentionOldTopic() {
+    if (Math.random() > 0.2) return null;
+    const oldTopics = topicHistory.filter(t => t.topic !== lastTopic && (Date.now() - t.time) > 60000);
+    if (oldTopics.length === 0) return null;
+    const randomOld = oldTopics[Math.floor(Math.random() * oldTopics.length)];
+    const reminders = {
+        game: `À, hôm trước cậu bảo thích chơi game mà, giờ còn đang cày cái nào không? 🎮`,
+        study: `Dạo này học hành ổn không? Hôm trước nghe cậu nhắc tới chuyện học hành, thi cử đó. 📚`,
+        work: `Công việc dạo này sao rồi? Có gì mới hơn lần trước kể không? 💼`,
+        family: `Dạo này gia đình cậu thế nào rồi? Mọi người vẫn khỏe chứ? 🏠`,
+        sport: `Hôm trước thấy cậu nhắc tới thể thao, dạo này vẫn giữ nhịp tập luyện chứ? 🏃`
+    };
+    return reminders[randomOld.topic] || null;
+}
+
+function getResponse(text) {
+    const t = text.toLowerCase().trim();
+    trackTopic(text);
+
+    // 1. Câu nói bỏ lửng / chưa hoàn chỉnh
+    if (isIncompleteThought(t)) {
+        return INCOMPLETE_REPLY;
+    }
+
+    // 2. Khoe điện thoại / máy tính hoặc hỏi chi tiết ngoài offline
+    if (isDeviceTopic(t)) {
+        return DEVICE_REPLY;
+    }
+
+    // 3. Chơi cờ vua / khổ luyện
+    if (CHESS_KEYWORDS.some(k => t.includes(k))) {
+        return CHESS_REPLY;
+    }
+
+    // 4. Học giỏi / thi vào cấp - trường giỏi (không đạt vs đạt)
+    if (STUDY_FAIL_KEYWORDS.some(k => t.includes(k))) {
+        lastMood = 'sad';
+        saveConversationState();
+        return STUDY_FAIL_REPLY;
+    }
+
+    if (STUDY_GOOD_KEYWORDS.some(k => t.includes(k))) {
+        lastMood = 'happy';
+        saveConversationState();
+        return STUDY_GOOD_REPLY;
+    }
+
+    if (tryGetName(text)) return `Rất vui được biết bạn, ${userName}! 😊`;
+
+    const isIntroAsk = t.includes('giới thiệu') || t.includes('bạn là ai');
+const tags = analyze(text);
+
+if (isIntroAsk && tags.includes('sad')) {
+    lastMood = 'sad';
+    saveConversationState();
+    return `Nghe ${userName || 'bạn'} buồn thế này thì mình ưu tiên lắng nghe ${userName || 'bạn'} trước đã. Mình là một AI giới hạn chạy offline trên máy, không giỏi giải quyết mọi chuyện nhưng luôn sẵn sàng nghe ${userName || 'bạn'} kể chuyện. Hôm nay điều gì làm ${userName || 'bạn'} thấy chạnh lòng nhất? 💙`;
+}
+
+if (isIntroAsk) {
+    return "Mình là một AI giới hạn, nhưng đủ để làm bạn đồng hành. Mình có thể bắt nhịp vui buồn, chuyện thể thao, cờ vua, học tập hay nhắc bạn nghỉ ngơi ăn uống khi cần. Cứ nhắn thoải mái nhé! ✨";
+}
+
+    if (isDuplicate(text)) return `${userName ? userName + ' à, ' : ''}Bạn đang lặp lại ý này rồi. Có gì mới hơn không?`;
+
+    const hasBanter = BANTER_SIGNALS.some(s => t.includes(s));
+    const hasSubjectCue = tags.some(tag => ['love', 'borrow_ask', 'plan_intent', 'hard_to_tell', 'sad', 'adult'].includes(tag));
+
+    // 5a. Kết hợp từ khóa chủ đề + tín hiệu trêu/thử trong cùng câu
+    if (hasBanter && hasSubjectCue) {
+        return pickRandom('banter_with_hint');
+    }
+
+    // 5b. Các góc đánh tâm lý / nói vòng
+    if (tags.includes('hard_to_tell')) {
+        lastMood = 'sad';
+        saveConversationState();
+        return pickRandom('hard_to_tell');
+    }
+
+    if (tags.includes('borrow_ask')) {
+        return pickRandom('borrow_ask');
+    }
+
+    if (tags.includes('plan_intent')) {
+        return pickRandom('plan_intent');
+    }
+
+    if (tags.includes('love')) {
+        return pickRandom('love');
+    }
+
+    if (tags.includes('greeting') && !t.includes('chuyện')) {
+        return pickRandom('greeting');
+    }
+
+    if (tags.includes('free_time')) {
+        return pickRandom('free_time');
+    }
+
+    if (tags.includes('rest') && (t.includes('ngủ') || t.includes('khuya') || t.includes('ăn') || t.includes('cơm') || t.includes('đói') || t.includes('nghỉ'))) {
+        return pickRandom('rest');
+    }
+
+    if (tags.includes('sport')) {
+        return pickRandom('sport');
+    }
+
+    if (tags.includes('adult')) {
+        lastMood = 'sad';
+        saveConversationState();
+        return pickRandom('adult');
+    }
+
+    if (tags.includes('happy')) {
+        if (t.includes('game') || t.includes('chơi')) {
+            lastMood = 'happy';
+            saveConversationState();
+            return `${userName ? userName + ' à, ' : ''}Game mô phỏng á? Nghe "chill" lắm! Bạn thấy nó thú vị ở điểm nào nhất?`;
+        }
+        lastMood = 'happy';
+        saveConversationState();
+        return pickRandom('happy');
+    }
+
+    if (tags.includes('sad') || tags.includes('rest')) {
+        lastMood = 'sad';
+        saveConversationState();
+        return tags.includes('rest') ? pickRandom('rest') : pickRandom('sad');
+    }
+
+    if (lastMood === 'sad' && (t.includes('kể') || t.includes('nói') || t.includes('vì') || t.includes('rồi'))) {
+        return "Rồi, bạn kể tiếp đi, mình đang nghe đây. Đừng ngại chia sẻ nhé.";
+    }
+    if (lastMood === 'happy' && (t.includes('chơi') || t.includes('thử'))) {
+        return "Mình cũng muốn biết thêm! Bạn đang làm gì hay chơi game gì thế?";
+    }
+
+    if (tags.includes('learning')) {
+        return "Dạ hôm nay vì tôi cảm thấy bạn luôn cho tôi nói chuyện nên tôi rất vui vì được kể chuyện và lắng nghe một bạn mới. 🥰";
+    }
+
+    const oldTopicReminder = maybeMentionOldTopic();
+    if (oldTopicReminder) return oldTopicReminder;
+
+    return pickRandom('default');
+}
+
+const msgInput = document.getElementById('msgInput');
+const sendBtn = document.getElementById('sendBtn');
+const clearBtn = document.getElementById('clearBtn');
+const chatBody = document.getElementById('chatBody');
+const dot = document.getElementById('dot');
+const statusText = document.getElementById('statusText');
+
+function renderBubble(sender, text, isTyping = false) {
+    const msgDiv = document.createElement('div');
+    msgDiv.className = `msg ${sender}`;
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    if (isTyping) {
+        bubble.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>';
+    } else {
+        bubble.innerText = text;
+    }
+    msgDiv.appendChild(bubble);
+    chatBody.appendChild(msgDiv);
+    chatBody.scrollTop = chatBody.scrollHeight;
+    return msgDiv;
+}
+
+function addMessage(sender, text, isTyping = false) {
+    if (!isTyping && text) {
+        persistMessage(sender, text);
+    }
+    return renderBubble(sender, text, isTyping);
+}
+
+function restoreSavedChat() {
+    if (savedMessages.length === 0) return;
+    savedMessages.forEach(item => {
+        renderBubble(item.sender, item.text, false);
+    });
+}
+
+function setBotBusy(busy, label = 'Đang suy nghĩ...') {
+    if (busy) {
+        dot.classList.remove('online');
+        dot.classList.add('busy');
+        statusText.innerText = label;
+    } else {
+        dot.classList.remove('busy');
+        dot.classList.add('online');
+        statusText.innerText = 'Sẵn sàng trò chuyện';
+    }
+}
+
+function handleSend() {
+    if (isReplying) return;
+    const text = msgInput.value.trim();
+    if (!text) return;
+
+    const normalized = text.toLowerCase().trim();
+    conversationHistory.push(normalized);
+    if (conversationHistory.length > 10) conversationHistory.shift();
+
+    msgInput.value = '';
+    addMessage('user', text);
+
+    // Đang trong giai đoạn giả vờ đứng/im lặng -> tin nhắn tiếp theo chuyển sang chủ đề khác
+    if (isPretendingFreeze) {
+        clearTimeout(freezeTimer);
+        freezeTimer = null;
+        isPretendingFreeze = false;
+
+        isReplying = true;
+        sendBtn.disabled = true;
+        setBotBusy(true);
+
+        const shifted = formatName(
+            TOPIC_SHIFT_REPLIES[Math.floor(Math.random() * TOPIC_SHIFT_REPLIES.length)]
+        );
+        const typingEl = addMessage('bot', '', true);
+
+        setTimeout(() => {
+            typingEl.remove();
+            addMessage('bot', shifted);
+            setBotBusy(false);
+            isReplying = false;
+            sendBtn.disabled = false;
+            msgInput.focus();
+        }, getTypingDelay(shifted));
+        return;
+    }
+
+    // Chặn nghiêm ngặt nội dung khiêu dâm -> không trả lời, giả vờ đứng/im lặng lâu
+    if (hasNsfw(normalized)) {
+        isPretendingFreeze = true;
+        clearTimeout(freezeTimer);
+        setBotBusy(true, 'Đang phản hồi...');
+
+        freezeTimer = setTimeout(() => {
+            freezeTimer = null;
+        }, SILENT_DURATION_MS);
+
+        msgInput.focus();
+        return;
+    }
+
+    isReplying = true;
+    sendBtn.disabled = true;
+    setBotBusy(true);
+
+    const typingEl = addMessage('bot', '', true);
+    const reply = getResponse(text);
+    const delay = getTypingDelay(reply);
+
+    setTimeout(() => {
+        typingEl.remove();
+        addMessage('bot', reply);
+        setBotBusy(false);
+        isReplying = false;
+        sendBtn.disabled = false;
+        msgInput.focus();
+    }, delay);
+}
+
+clearBtn.addEventListener('click', () => {
+    if (isReplying) return;
+    savedMessages = [];
+    conversationHistory = [];
+    lastMood = '';
+    lastTopic = '';
+    topicHistory = [];
+    isPretendingFreeze = false;
+    clearTimeout(freezeTimer);
+    localStorage.removeItem(STORAGE_KEYS.MESSAGES);
+    localStorage.removeItem(STORAGE_KEYS.STATE);
+    chatBody.innerHTML = '<div class="day">Hôm nay</div>';
+    setBotBusy(false);
+});
+
+sendBtn.addEventListener('click', handleSend);
+msgInput.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') handleSend();
+});
+
+restoreSavedChat();
+</script>
+</body>
+</html>
